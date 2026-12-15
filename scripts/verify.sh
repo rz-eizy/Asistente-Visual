@@ -88,8 +88,20 @@ with tempfile.TemporaryDirectory() as td:
 PY
     echo "[verify] p02 OK"
     ;;
+  p03)
+    echo "[verify] phase=p03"
+    echo "[verify] git status --short"
+    git status --short
+    echo "[verify] ruff check ."
+    "$RUFF_BIN" check .
+    echo "[verify] pytest tests/test_capture.py"
+    "$PYTHON_BIN" -m pytest tests/test_capture.py
+    echo "[verify] cli capture --dry-run"
+    PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli capture --dry-run --config examples/config.example.json
+    echo "[verify] p03 OK"
+    ;;
   *)
-    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02)" >&2
+    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03)" >&2
     exit 2
     ;;
 esac
