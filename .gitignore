@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.eggs/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# OS / editor
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Local runtime / secrets (never commit)
+.env
+.env.*
+config.json
+state.json
+*.png
+*.jpg
+*.jpeg
+brave-profile/
+**/brave-profile/
+
+# Logs/temp
+*.log
+/tmp/
+
+# DMS local artifacts
+dms-visual-agent-brave-profile/
