@@ -1,8 +1,8 @@
 # P00 — Bootstrap del repo
 
 - **Rama:** `feat/p00-bootstrap`
-- **Estado:** 🟨
-- **Fecha de inicio / cierre:** 2026-12-15 / -
+- **Estado:** ✅
+- **Fecha de inicio / cierre:** 2026-12-15 / 2026-12-15
 - **Modelo planificador / implementador:** Planificador: `opencode/deepseek-v4.1-flash-free` (rol) / Implementador: `opencode/big-pickle` (sesión actual). Nota: ambos roles ejecutados en la misma sesión por disponibilidad; ver `docs/MODELS.md`.
 
 ## Objetivo
@@ -65,7 +65,7 @@ Crear la base del repositorio para `dms-visual-agent`: estructura, empaquetado P
 ## Verificación
 | Comando | Resultado esperado | Resultado real | ✅/❌ |
 | :--- | :--- | :--- | :---: |
-| `git status` limpio | Sin cambios pendientes | Pendiente de commit final (ver evidencia) | 🟨 |
+| `git status` limpio | Sin cambios pendientes | Árbol limpio tras commit/tag de P00 | ✅ |
 | `ruff check .` | Sin errores | `All checks passed!` | ✅ |
 | `python -c "import dms_visual_agent"` | Importa correctamente | `import_ok` | ✅ |
 | `scripts/verify.sh p00` | Termina en OK | Termina con `[verify] p00 OK` | ✅ |

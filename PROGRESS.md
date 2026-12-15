@@ -6,7 +6,7 @@ Leyenda de estado: ⬜ pendiente · 🟨 en curso · ✅ verificado · ❌ bloqu
 
 | ID | Fase | Rama | Doc | Estado | Verificación (debe pasar) | Evidencia | Commit/Tag |
 | :-- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
-| P00 | Bootstrap del repo | `feat/p00-bootstrap` | `docs/phases/P00-bootstrap.md` | 🟨 | `git status` limpio; `ruff check .`; `python -c "import dms_visual_agent"`; `scripts/verify.sh p00` | | |
+| P00 | Bootstrap del repo | `feat/p00-bootstrap` | `docs/phases/P00-bootstrap.md` | ✅ | `git status` limpio; `ruff check .`; `python -c "import dms_visual_agent"`; `scripts/verify.sh p00` | Ver `docs/phases/P00-bootstrap.md` (ruff/import/verify OK, árbol limpio) | `docs(p00): mark phase verified` / `phase-p00-ok` |
 | P01 | Configuración | `feat/p01-config` | `docs/phases/P01-config.md` | ⬜ | `pytest tests/test_config.py`; config inválido produce error legible; `examples/config.example.json` valida contra el esquema | | |
 | P02 | Máquina de estados | `feat/p02-state-machine` | `docs/phases/P02-state-machine.md` | ⬜ | `pytest tests/test_state.py` cubre todas las transiciones válidas e inválidas; escritura atómica de `state.json` en `$XDG_RUNTIME_DIR` | | |
 | P03 | Captura de pantalla | `feat/p03-capture` | `docs/phases/P03-capture.md` | ⬜ | `dms-visual-agent capture --dry-run` imprime los comandos; captura real genera PNG > 0 bytes; `wl-paste --type image/png \| file -` indica PNG; cancelar `slurp` vuelve a `idle` sin error | | |
