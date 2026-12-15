@@ -33,11 +33,11 @@ Implementar captura de pantalla (`slurp` + `grim`) con copia al portapapeles (`w
 - La cancelación de `slurp` (exit code no-cero / geometría vacía) se trata como cancelación limpia: retorna `cancelled=True` y estado vuelve a `idle` (sin `error`).
 - `capture` usa estado compartido (`state.json`): pasa `idle -> active` al iniciar; en error pasa a `error`; en éxito mantiene `active` (el envío a backend en fases futuras moverá a `processing`).
 - CLI `capture` hace fallback a config por defecto si falta el config por defecto (para pruebas locales); si se pasa `--config` explícito, el error se reporta.
-- Pruebas reales Wayland se validaron con captura `fullscreen` (no interactiva); la cancelación real de `slurp` requiere interacción manual (Esc) y se dejó cubierta por test automatizado + nota.
+- Pruebas reales Wayland: captura `fullscreen` real y verificación de clipboard real. Cancelación `slurp` validada por test automatizado y por ejecución real terminando `slurp` con SIGTERM (equivalente a cancelación/abort del selector).
 
 ## Supuestos no verificados
-- La cancelación interactiva real de `slurp` (usuario presiona Esc) no se ejecutó en esta sesión no interactiva; se verificó por test automatizado que el código retorna a `idle` sin error ante `slurp` con exit code != 0.
-- `wl-paste --type image/png` puede depender del foco/cliente Wayland; la verificación de portapapeles se hizo con comandos manuales en la misma sesión.
+- La cancelación con tecla `Esc` fue simulada terminando `slurp` con SIGTERM durante una captura real; el comportamiento observado fue el esperado (`cancelled=true`, estado `idle`). No se automatizó pulsación de tecla real.
+- `wl-paste --type image/png` puede depender del foco/cliente Wayland; la verificación de portapapeles se hizo en esta misma sesión Wayland.
 
 ## Verificación
 | Comando | Resultado esperado | Resultado real | ✅/❌ |
@@ -45,7 +45,7 @@ Implementar captura de pantalla (`slurp` + `grim`) con copia al portapapeles (`w
 | `dms-visual-agent capture --dry-run` | Imprime los comandos | Imprime `slurp`, `grim -g '<geometry>' ...`, `wl-copy --type image/png` | ✅ |
 | Captura real genera PNG > 0 bytes | PNG generado | `fullscreen` real via módulo: PNG 649089 bytes (`1920 x 1080`) | ✅ |
 | `wl-paste --type image/png \| file -` | Indica PNG | `/dev/stdin: PNG image data, 1920 x 1080, 8-bit/color RGB, non-interlaced` (manual) y tras captura real (rc=0, PNG) | ✅ |
-| Cancelar `slurp` vuelve a `idle` sin error | Estado idle, sin error | Test automatizado `test_run_capture_region_cancel_returns_idle` PASS (slurp rc=1 => cancelled, state idle, error None). Interactivo real: no ejecutado en sesión no interactiva | 🟨 |
+| Cancelar `slurp` vuelve a `idle` sin error | Estado idle, sin error | Test automatizado PASS + prueba real: se lanzó captura real `region`, se terminó `slurp` (SIGTERM, simulando cancelación) y el flujo retornó `cancelled=true`, estado `idle`, sin error, sin PNG | ✅ |
 
 ## Evidencia
 ```text
@@ -73,6 +73,9 @@ OK True 649089 True
 STATE active
 CLIP_RC 0 CLIP_SIZE 649089
 /tmp/tmpfplzq5q5/clip.png: PNG image data, 1920 x 1080, 8-bit/color RGB, non-interlaced
+
+$ timeout 20 env PYTHONPATH=src .venv/bin/python /tmp/p03_cancel_test.py (captura real region + terminación de slurp)
+{"slurp_pid": 13870, "child_status": 0, "child_data": "{"ok": true, "res": {"ok": false, "cancelled": true, "dry_run": false, "mode": "region", "output_path": "/tmp/tmp.831rkGl2iu/cap.png", "commands": {"slurp": "slurp"}, "error": null}}", "state": {"state": "idle", "text": "", "alert": false, "updated_at": "2026-12-15T05:01:02Z", "error": null}, "out_exists": false}
 
 $ grim /tmp/.../a.png && timeout 3 wl-copy --type image/png < /tmp/.../a.png; echo "RC=$?"; timeout 2 wl-paste --type image/png | file - | head -c 60
 RC=0
