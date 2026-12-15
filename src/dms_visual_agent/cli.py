@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import sys
 
+from .backends import BackendError, create_backend
 from .capture import CaptureError, run_capture
 from .config import ConfigError, default_config_path, load_config
 from .state import default_state, load_state
@@ -68,6 +70,33 @@ def _cmd_capture(*, dry_run: bool, config_path: str | None) -> int:
     return 0
 
 
+def _cmd_ask(
+    *,
+    image_path: str,
+    prompt: str | None,
+    dry_run: bool,
+    timeout: int | None,
+    config_path: str | None,
+) -> int:
+    config = _load_config_or_default(config_path)
+    if timeout is not None:
+        config = copy.deepcopy(config)
+        config["timeout_seconds"] = timeout
+
+    backend = create_backend(config)
+    model_prompt = prompt if prompt is not None else config["prompt"]
+
+    if dry_run:
+        preview = getattr(backend, "preview", None)
+        if preview is None:
+            raise BackendError("selected backend does not support --dry-run")
+        print(json.dumps(preview(image_path, model_prompt), ensure_ascii=False))
+        return 0
+
+    print(backend.send(image_path, model_prompt))
+    return 0
+
+
 def _cmd_workspace(
     *,
     dry_run: bool,
@@ -112,6 +141,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
     )
+    ask = sub.add_parser("ask", help="Send an image + prompt to the configured backend")
+    ask.add_argument("--image", required=True, help="Path to the PNG/JPEG image to send")
+    ask.add_argument("--prompt", help="Override config.prompt for this request")
+    ask.add_argument(
+        "--dry-run", action="store_true", help="Print request metadata without sending it"
+    )
+    ask.add_argument("--timeout", type=int, help="Override config.timeout_seconds for this run")
+    ask.add_argument(
+        "--config",
+        help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
+    )
     workspace = sub.add_parser("workspace", help="Inspect or toggle the Gemini special workspace")
     workspace.add_argument("--dry-run", action="store_true", help="Print commands and snippets")
     workspace.add_argument("--toggle", action="store_true", help="Toggle special workspace")
@@ -147,6 +187,14 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_doctor()
         if args.command == "capture":
             return _cmd_capture(dry_run=bool(args.dry_run), config_path=args.config)
+        if args.command == "ask":
+            return _cmd_ask(
+                image_path=args.image,
+                prompt=args.prompt,
+                dry_run=bool(args.dry_run),
+                timeout=args.timeout,
+                config_path=args.config,
+            )
         if args.command == "workspace":
             return _cmd_workspace(
                 dry_run=bool(args.dry_run),
@@ -158,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command in {"toggle", "reset"}:
             return _cmd_not_implemented(args.command)
-    except (ConfigError, CaptureError, WorkspaceError) as exc:
+    except (BackendError, ConfigError, CaptureError, WorkspaceError) as exc:
         print(f"dms-visual-agent: {exc}", file=sys.stderr)
         return 1
 

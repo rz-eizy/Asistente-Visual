@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prompt": DEFAULT_PROMPT,
     "max_badge_chars": 7,
     "capture_mode": "region",
-    "backend": "cdp_brave",
+    "backend": "gemini_api",
     "special_workspace": "gemini",
     "timeout_seconds": 60,
     "cdp": {
@@ -28,12 +29,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "gemini_api": {
         "api_key_env": "GEMINI_API_KEY",
-        "model": "definir-en-p05-tras-consultar-la-documentacion-oficial",
+        "model": "gemini-3.5-flash-lite",
     },
 }
 
 ALLOWED_CAPTURE_MODES = {"region", "fullscreen"}
 ALLOWED_BACKENDS = {"cdp_brave", "gemini_api"}
+PENDING_MODEL_PLACEHOLDER = "definir-en-p05-tras-consultar-la-documentacion-oficial"
 
 
 class ConfigError(ValueError):
@@ -96,6 +98,63 @@ def get_xdg_config_home() -> Path:
 def default_config_path() -> Path:
     """Return the default config path under XDG config home."""
     return get_xdg_config_home() / "dms-visual-agent" / "config.json"
+
+
+def env_file_path() -> Path:
+    """Return the private env file path under XDG config home."""
+    return get_xdg_config_home() / "dms-visual-agent" / ".env"
+
+
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def project_env_file_path() -> Path:
+    """Return the repo-local .env path (development convenience, gitignored)."""
+    return Path(__file__).resolve().parents[2] / ".env"
+
+
+def load_env_file(path: str | Path | None = None) -> list[str]:
+    """Load KEY=VALUE lines into os.environ without overriding existing vars.
+
+    Returns only the names of the keys that were set, never their values.
+    A missing file is not an error: environment variables remain the source
+    of truth when present. By default the XDG env file takes precedence and
+    the repo-local .env is used as a fallback.
+    """
+    if path is not None:
+        env_paths = [Path(path).expanduser()]
+    else:
+        env_paths = [env_file_path(), project_env_file_path()]
+
+    loaded: list[str] = []
+    for env_path in env_paths:
+        try:
+            raw = env_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise ConfigError(f"env file could not be read: {env_path}: {exc}") from exc
+
+        for line in raw.splitlines():
+            entry = line.strip()
+            if not entry or entry.startswith("#"):
+                continue
+            if entry.startswith("export "):
+                entry = entry[len("export ") :].lstrip()
+            if "=" not in entry:
+                continue
+            key, value = entry.split("=", 1)
+            key = key.strip()
+            if not _ENV_KEY_RE.match(key):
+                continue
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            if key in os.environ:
+                continue
+            os.environ[key] = value
+            loaded.append(key)
+    return loaded
 
 
 def validate_config(data: Any) -> dict[str, Any]:
@@ -165,6 +224,8 @@ def validate_config(data: Any) -> dict[str, Any]:
         ),
         "model": _expect_str(gemini_api, "model", ctx="config.gemini_api", non_empty=True),
     }
+    if cfg["gemini_api"]["model"] == PENDING_MODEL_PLACEHOLDER:
+        raise ConfigError("config.gemini_api.model must be set to a real model from the docs")
 
     return cfg
 
