@@ -100,8 +100,26 @@ PY
     PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli capture --dry-run --config examples/config.example.json
     echo "[verify] p03 OK"
     ;;
+  p04)
+    echo "[verify] phase=p04"
+    echo "[verify] git status --short"
+    git status --short
+    echo "[verify] ruff check ."
+    "$RUFF_BIN" check .
+    echo "[verify] pytest tests/test_workspace.py"
+    "$PYTHON_BIN" -m pytest tests/test_workspace.py
+    echo "[verify] cli workspace --dry-run"
+    PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli workspace --dry-run \
+      --config examples/config.example.json
+    echo "[verify] snippets use confirmed Lua APIs"
+    grep -q 'hl.dsp.workspace.toggle_special("gemini")' examples/binds-user.example.lua
+    grep -q 'workspace = "special:gemini silent"' examples/hyprland-windowrule.example.lua
+    echo "[verify] installer dry-run"
+    bash scripts/install-workspace-snippets.sh --dry-run
+    echo "[verify] p04 OK"
+    ;;
   *)
-    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03)" >&2
+    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04)" >&2
     exit 2
     ;;
 esac
