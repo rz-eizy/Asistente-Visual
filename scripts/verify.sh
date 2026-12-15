@@ -59,8 +59,37 @@ print("example_config_ok")
 PY
     echo "[verify] p01 OK"
     ;;
+  p02)
+    echo "[verify] phase=p02"
+    echo "[verify] git status --short"
+    git status --short
+    echo "[verify] ruff check ."
+    "$RUFF_BIN" check .
+    echo "[verify] pytest tests/test_state.py"
+    "$PYTHON_BIN" -m pytest tests/test_state.py
+    echo "[verify] atomic write in XDG runtime dir"
+    "$PYTHON_BIN" - <<'PY'
+import json, os, tempfile
+from pathlib import Path
+from dms_visual_agent.state import default_state, save_state_atomic, default_state_path
+
+with tempfile.TemporaryDirectory() as td:
+    os.environ["XDG_RUNTIME_DIR"] = td
+    p = default_state_path()
+    st = default_state()
+    st["state"] = "active"
+    save_state_atomic(st, p)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    assert p == Path(td) / "dms-visual-agent" / "state.json"
+    assert data["state"] == "active"
+    leftovers = list(p.parent.glob(".tmp-state-*"))
+    assert leftovers == []
+    print(f"atomic_write_ok:{p}")
+PY
+    echo "[verify] p02 OK"
+    ;;
   *)
-    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01)" >&2
+    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02)" >&2
     exit 2
     ;;
 esac
