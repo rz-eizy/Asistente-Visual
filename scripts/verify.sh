@@ -118,8 +118,67 @@ PY
     bash scripts/install-workspace-snippets.sh --dry-run
     echo "[verify] p04 OK"
     ;;
+  p05)
+    echo "[verify] phase=p05"
+    echo "[verify] git status --short"
+    git status --short
+    echo "[verify] ruff check ."
+    "$RUFF_BIN" check .
+    echo "[verify] pytest tests/test_backend.py"
+    "$PYTHON_BIN" -m pytest tests/test_backend.py
+    echo "[verify] model comes from official docs"
+    grep -q '"model": "gemini-3.5-flash-lite"' examples/config.example.json
+    echo "[verify] prepare sample image"
+    SAMPLE_PNG="$(mktemp "${TMPDIR:-/tmp/opencode}/dms-visual-agent-sample-XXXXXX.png")"
+    trap 'rm -f "$SAMPLE_PNG"' EXIT
+    "$PYTHON_BIN" - "$SAMPLE_PNG" <<'PY'
+import base64
+import sys
+from pathlib import Path
+
+png = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
+)
+Path(sys.argv[1]).write_bytes(png)
+print(f"sample_png_bytes:{len(png)}")
+PY
+    echo "[verify] mock backend response and configurable timeout"
+    "$PYTHON_BIN" - "$SAMPLE_PNG" <<'PY'
+import json
+import os
+import sys
+
+from dms_visual_agent.backends import GeminiApiBackend
+from dms_visual_agent.config import default_config
+
+config = default_config()
+config["timeout_seconds"] = 7
+os.environ[config["gemini_api"]["api_key_env"]] = "verification-key-only"
+
+captured = {}
+
+
+def fake_request(url, body, headers, timeout):
+    captured.update(url=url, timeout=timeout, header_name="x-goog-api-key")
+    return json.dumps(
+        {"candidates": [{"content": {"parts": [{"text": "A"}]}}]}
+    ).encode("utf-8")
+
+
+backend = GeminiApiBackend(config, request=fake_request)
+text = backend.send(sys.argv[1], "Responde A")
+assert text == "A"
+assert captured["timeout"] == 7
+assert captured["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")
+print(f"mock_response_len:{len(text)} timeout:{captured['timeout']}")
+PY
+    echo "[verify] cli ask --dry-run"
+    PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli ask --dry-run \
+      --image "$SAMPLE_PNG" --config examples/config.example.json
+    echo "[verify] p05 OK"
+    ;;
   *)
-    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04)" >&2
+    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05)" >&2
     exit 2
     ;;
 esac
