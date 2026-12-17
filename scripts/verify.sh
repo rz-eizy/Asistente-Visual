@@ -177,8 +177,45 @@ PY
       --image "$SAMPLE_PNG" --config examples/config.example.json
     echo "[verify] p05 OK"
     ;;
+  p06)
+    echo "[verify] phase=p06"
+    echo "[verify] git status --short"
+    git status --short
+    echo "[verify] ruff check ."
+    "$RUFF_BIN" check .
+    echo "[verify] pytest tests/test_response.py"
+    "$PYTHON_BIN" -m pytest tests/test_response.py
+    echo "[verify] normalized short/long responses"
+    "$PYTHON_BIN" - <<'PY'
+from dms_visual_agent.response import build_response_payload
+
+assert build_response_payload(" A ", 7)["text"] == "A"
+assert build_response_payload("1,2", 7)["text"] == "1,2"
+assert build_response_payload("A, B, C", 7)["text"] == "A, B, C"
+long_payload = build_response_payload("Texto demasiado largo para badge", 7)
+assert long_payload["alert"] is True
+assert long_payload["text"] == ""
+assert long_payload["full_text"] == "Texto demasiado largo para badge"
+print("response_normalization_ok")
+PY
+    echo "[verify] cli respond dry-run notification"
+    "$PYTHON_BIN" - <<'PY'
+import json
+import subprocess
+from dms_visual_agent.cli import main
+
+code = main([
+    "respond",
+    "--text", "Texto demasiado largo para badge",
+    "--config", "examples/config.example.json",
+    "--dry-run",
+])
+assert code == 0
+PY
+    echo "[verify] p06 OK"
+    ;;
   *)
-    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05)" >&2
+    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05, p06)" >&2
     exit 2
     ;;
 esac

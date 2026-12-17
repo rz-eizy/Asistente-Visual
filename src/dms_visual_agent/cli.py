@@ -6,11 +6,22 @@ import argparse
 import copy
 import json
 import sys
+from pathlib import Path
 
 from .backends import BackendError, create_backend
 from .capture import CaptureError, run_capture
 from .config import ConfigError, default_config_path, load_config
-from .state import default_state, load_state
+from .notify import NotificationError, send_notification
+from .response import ResponseError, build_response_payload
+from .state import (
+    StateError,
+    TransitionError,
+    default_state,
+    default_state_path,
+    load_state,
+    save_state_atomic,
+    transition_state,
+)
 from .workspace import (
     DEFAULT_CLASS_PATTERN,
     WorkspaceError,
@@ -97,6 +108,70 @@ def _cmd_ask(
     return 0
 
 
+def _load_response_text(*, text: str | None, text_file: str | None) -> str:
+    if text is None and text_file is None:
+        raise ResponseError("respond requires --text or --text-file")
+    if text is not None and text_file is not None:
+        raise ResponseError("use only one of --text or --text-file")
+    if text_file is not None:
+        try:
+            return Path(text_file).expanduser().read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ResponseError(f"response file could not be read: {exc}") from exc
+    assert text is not None
+    return text
+
+
+def _cmd_respond(
+    *,
+    text: str | None,
+    text_file: str | None,
+    config_path: str | None,
+    dry_run: bool,
+    notify: bool,
+    write_state: bool,
+) -> int:
+    config = _load_config_or_default(config_path)
+    raw = _load_response_text(text=text, text_file=text_file)
+    payload = build_response_payload(raw, config["max_badge_chars"])
+    notification = None
+    if payload["alert"] and notify:
+        notification = send_notification(
+            "dms-visual-agent",
+            payload["full_text"],
+            dry_run=dry_run,
+        )
+
+    state_path = None
+    if write_state:
+        current = load_state()
+        if current["state"] != "processing":
+            raise StateError("respond --write-state requires current state 'processing'")
+        next_state = transition_state(
+            current,
+            "response",
+            text=payload["text"],
+            alert=payload["alert"],
+        )
+        state_path = str(save_state_atomic(next_state))
+
+    print(
+        json.dumps(
+            {
+                "state": "response",
+                "text": payload["text"],
+                "alert": payload["alert"],
+                "normalized_length": len(payload["normalized"]),
+                "notified": bool(notification and notification.get("sent")),
+                "notification": notification,
+                "state_path": state_path,
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
 def _cmd_workspace(
     *,
     dry_run: bool,
@@ -152,6 +227,29 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
     )
+
+    respond = sub.add_parser(
+        "respond", help="Normalize a response and optionally notify/write state"
+    )
+    respond_text = respond.add_mutually_exclusive_group(required=True)
+    respond_text.add_argument("--text", help="Response text to normalize")
+    respond_text.add_argument("--text-file", help="Path to a file containing response text")
+    respond.add_argument("--dry-run", action="store_true", help="Do not send notifications")
+    respond.add_argument(
+        "--notify",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Send notify-send when the normalized response is longer than max_badge_chars",
+    )
+    respond.add_argument(
+        "--write-state",
+        action="store_true",
+        help=f"Write normalized response into {default_state_path()} (requires state=processing)",
+    )
+    respond.add_argument(
+        "--config",
+        help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
+    )
     workspace = sub.add_parser("workspace", help="Inspect or toggle the Gemini special workspace")
     workspace.add_argument("--dry-run", action="store_true", help="Print commands and snippets")
     workspace.add_argument("--toggle", action="store_true", help="Toggle special workspace")
@@ -195,6 +293,15 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
                 config_path=args.config,
             )
+        if args.command == "respond":
+            return _cmd_respond(
+                text=args.text,
+                text_file=args.text_file,
+                config_path=args.config,
+                dry_run=bool(args.dry_run),
+                notify=bool(args.notify),
+                write_state=bool(args.write_state),
+            )
         if args.command == "workspace":
             return _cmd_workspace(
                 dry_run=bool(args.dry_run),
@@ -206,7 +313,16 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command in {"toggle", "reset"}:
             return _cmd_not_implemented(args.command)
-    except (BackendError, ConfigError, CaptureError, WorkspaceError) as exc:
+    except (
+        BackendError,
+        ConfigError,
+        CaptureError,
+        NotificationError,
+        ResponseError,
+        StateError,
+        TransitionError,
+        WorkspaceError,
+    ) as exc:
         print(f"dms-visual-agent: {exc}", file=sys.stderr)
         return 1
 
