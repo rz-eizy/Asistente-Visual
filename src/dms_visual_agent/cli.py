@@ -48,11 +48,6 @@ def _cmd_doctor() -> int:
     return 0
 
 
-def _cmd_not_implemented(name: str) -> int:
-    print(f"dms-visual-agent: '{name}' is not implemented yet (bootstrap phase)", file=sys.stderr)
-    return 2
-
-
 def _load_config_or_default(config_path: str | None) -> dict:
     try:
         return load_config(config_path) if config_path else load_config(default_config_path())
@@ -172,6 +167,63 @@ def _cmd_respond(
     return 0
 
 
+def _cleanup_capture_file(config_path: str | None) -> None:
+    # Capture path is runtime-derived; keep cleanup best-effort and local.
+    from .capture import default_capture_path
+
+    path = default_capture_path()
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        # Best effort cleanup; reset still succeeds.
+        pass
+
+
+def _cmd_reset(*, config_path: str | None = None) -> int:
+    current = load_state()
+    if current["state"] == "idle":
+        print(json.dumps(current, ensure_ascii=False))
+        return 0
+    if current["state"] in {"response", "error", "active"}:
+        next_state = transition_state(current, "idle")
+        save_state_atomic(next_state)
+        _cleanup_capture_file(config_path)
+        print(json.dumps(next_state, ensure_ascii=False))
+        return 0
+    # processing: avoid clobbering in-flight work.
+    print(json.dumps({"ignored": True, "state": current["state"]}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_toggle(*, config_path: str | None = None) -> int:
+    current = load_state()
+    state = current["state"]
+    if state in {"response", "error"}:
+        return _cmd_reset(config_path=config_path)
+    if state == "idle":
+        # Start capture flow; capture handles state transitions and cancellation.
+        config = _load_config_or_default(config_path)
+        result = run_capture(config, dry_run=False)
+        if result.get("cancelled"):
+            print(json.dumps({"ok": False, "cancelled": True, "state": "idle"}, ensure_ascii=False))
+            return 0
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "state": "active",
+                    "output_path": result.get("output_path"),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    # active/processing: ignore to avoid duplicate work.
+    print(json.dumps({"ignored": True, "state": state}, ensure_ascii=False))
+    return 0
+
+
 def _cmd_workspace(
     *,
     dry_run: bool,
@@ -259,18 +311,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="class_pattern",
         help=f"Backend window class regex (default: {DEFAULT_CLASS_PATTERN})",
     )
-    workspace.add_argument(
-        "--title",
-        dest="title_pattern",
-        help="Optional backend window title regex (useful for isolated test windows)",
-    )
+    workspace.add_argument("--title", dest="title_pattern", help="Optional window title regex")
     workspace.add_argument(
         "--config",
         help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
     )
-    sub.add_parser("status", help="Print current JSON state")
+    sub.add_parser("status", help="Print current status JSON")
     sub.add_parser("doctor", help="Check dependencies and configuration")
-
     return parser
 
 
@@ -311,8 +358,12 @@ def main(argv: list[str] | None = None) -> int:
                 title_pattern=args.title_pattern,
                 config_path=args.config,
             )
-        if args.command in {"toggle", "reset"}:
-            return _cmd_not_implemented(args.command)
+        if args.command == "toggle":
+            return _cmd_toggle(config_path=None)
+        if args.command == "reset":
+            return _cmd_reset(config_path=None)
+        parser.error(f"unknown command: {args.command}")
+        return 2
     except (
         BackendError,
         ConfigError,
@@ -325,9 +376,6 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         print(f"dms-visual-agent: {exc}", file=sys.stderr)
         return 1
-
-    parser.print_help()
-    return 2
 
 
 if __name__ == "__main__":

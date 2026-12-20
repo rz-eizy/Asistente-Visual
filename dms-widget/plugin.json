@@ -1,0 +1,11 @@
+{
+  "id": "dmsVisualAgent",
+  "name": "DMS Visual Agent",
+  "description": "Píldora de estado para el asistente visual (captura Gemini).",
+  "version": "0.1.0",
+  "author": "dms-visual-agent",
+  "icon": "visibility",
+  "type": "widget",
+  "component": "./VisualAgentWidget.qml",
+  "permissions": []
+}
