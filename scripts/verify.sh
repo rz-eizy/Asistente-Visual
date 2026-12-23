@@ -343,8 +343,88 @@ print("doctor_json_ok")
 PY3
     echo "[verify] p08 OK"
     ;;
+  p09)
+    echo "[verify] phase=p09"
+    echo "[verify] git status --short"
+    git status --short
+    echo "[verify] required release docs and CI files"
+    for f in \
+      README.md \
+      LICENSE \
+      SECURITY.md \
+      CHANGELOG.md \
+      docs/ARCHITECTURE.md \
+      docs/phases/P09-release.md \
+      .github/workflows/ci.yml \
+      scripts/install.sh \
+      scripts/install-workspace-snippets.sh
+    do
+      test -f "$f"
+    done
+    grep -q "API oficial" README.md
+    grep -q "evaluaciones académicas" README.md
+    grep -q "127.0.0.1" SECURITY.md
+    echo "release_docs_ok"
+
+    echo "[verify] ruff check ."
+    "$RUFF_BIN" check .
+    echo "[verify] pytest full suite"
+    "$PYTHON_BIN" -m pytest
+    echo "[verify] shell syntax check"
+    bash -n scripts/*.sh
+    if command -v shellcheck >/dev/null 2>&1; then
+      shellcheck scripts/*.sh
+      echo "shellcheck_ok"
+    else
+      echo "shellcheck_not_installed (skipped locally; enabled in CI)"
+    fi
+
+    echo "[verify] check tracked files for personal /home/<user> paths and API keys"
+    if git grep -nE '/home/[A-Za-z0-9._-]+' -- ':!AGENTS.md' ':!OPENCODE_PROMPT.md'; then
+      echo "ERROR: personal /home/<user> path found in tracked files" >&2
+      exit 1
+    fi
+    if git grep -nE 'AIza[0-9A-Za-z_-]{20,}' -- ':!tests/*'; then
+      echo "ERROR: potential Google API key found in tracked files" >&2
+      exit 1
+    fi
+    if command -v gitleaks >/dev/null 2>&1; then
+      gitleaks detect --no-banner
+      echo "gitleaks_ok"
+    else
+      echo "gitleaks_not_installed (pattern check passed)"
+    fi
+    echo "no_home_or_secrets_ok"
+
+    echo "[verify] install.sh --dry-run"
+    bash scripts/install.sh --dry-run >/dev/null
+    echo "install_dry_run_ok"
+
+    echo "[verify] install.sh clean-env idempotent test"
+    TMP_HOME="$(mktemp -d "${TMPDIR:-/tmp/opencode}/dms-visual-agent-p09-home-XXXXXX")"
+    TMP_CFG="$(mktemp -d "${TMPDIR:-/tmp/opencode}/dms-visual-agent-p09-cfg-XXXXXX")"
+    trap 'rm -rf "$TMP_HOME" "$TMP_CFG"' EXIT
+    HOME="$TMP_HOME" XDG_CONFIG_HOME="$TMP_CFG" bash scripts/install.sh --skip-pip >/dev/null
+    test -f "$TMP_CFG/dms-visual-agent/config.json"
+    test -f "$TMP_CFG/dms/plugins/dmsVisualAgent/plugin.json"
+    test -f "$TMP_CFG/dms/plugins/dmsVisualAgent/VisualAgentWidget.qml"
+    PYTHONPATH=src "$PYTHON_BIN" - "$TMP_CFG/dms-visual-agent/config.json" <<'PY4'
+import sys
+from dms_visual_agent.config import load_config
+cfg = load_config(sys.argv[1])
+assert cfg["backend"] == "gemini_api"
+print("installed_config_valid_ok")
+PY4
+    printf '{"custom":true}\n' > "$TMP_CFG/dms-visual-agent/config.json"
+    SECOND_OUT="$(HOME="$TMP_HOME" XDG_CONFIG_HOME="$TMP_CFG" bash scripts/install.sh --skip-pip)"
+    grep -q "keep existing config" <<<"$SECOND_OUT"
+    grep -q "unchanged: $TMP_CFG/dms/plugins/dmsVisualAgent/VisualAgentWidget.qml" <<<"$SECOND_OUT"
+    grep -q '"custom":true' "$TMP_CFG/dms-visual-agent/config.json"
+    echo "install_idempotent_ok"
+    echo "[verify] p09 OK"
+    ;;
   *)
-    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05, p06, p07, p08)" >&2
+    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05, p06, p07, p08, p09)" >&2
     exit 2
     ;;
 esac

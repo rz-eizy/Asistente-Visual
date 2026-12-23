@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dms-visual-agent"
-version = "0.0.1"
+version = "0.1.0"
 description = "Silent visual assistant for DankMaterialShell on Hyprland"
 readme = "README.md"
 requires-python = ">=3.11"
