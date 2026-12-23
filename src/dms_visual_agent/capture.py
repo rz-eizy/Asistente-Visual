@@ -73,7 +73,14 @@ def build_capture_commands(
 
 
 def _run(argv: list[str], *, input_bytes: bytes | None = None) -> CommandResult:
-    proc = subprocess.run(argv, input=input_bytes, capture_output=True, check=False)
+    # slurp 1.5 reads predefined rectangles from stdin whenever it is not a
+    # TTY. When launched from DMS/Quickshell, inherited stdin is an open pipe
+    # and slurp blocks waiting for input instead of opening the selector.
+    # DEVNULL gives it immediate EOF so interactive selection starts normally.
+    if input_bytes is None:
+        proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    else:
+        proc = subprocess.run(argv, input=input_bytes, capture_output=True, check=False)
     stdout = proc.stdout.decode("utf-8", errors="replace") if proc.stdout else ""
     stderr = proc.stderr.decode("utf-8", errors="replace") if proc.stderr else ""
     return CommandResult(argv=argv, returncode=proc.returncode, stdout=stdout, stderr=stderr)

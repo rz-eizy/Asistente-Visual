@@ -112,8 +112,8 @@ PY
     PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli workspace --dry-run \
       --config examples/config.example.json
     echo "[verify] snippets use confirmed Lua APIs"
-    grep -q 'hl.dsp.workspace.toggle_special("gemini")' examples/binds-user.example.lua
-    grep -q 'workspace = "special:gemini silent"' examples/hyprland-windowrule.example.lua
+    grep -q 'hl.dsp.workspace.toggle_special("gemini")' examples/asistente.example.lua
+    grep -q 'workspace = "special:gemini silent"' examples/asistente.example.lua
     echo "[verify] installer dry-run"
     bash scripts/install-workspace-snippets.sh --dry-run
     echo "[verify] p04 OK"
@@ -214,8 +214,71 @@ assert code == 0
 PY
     echo "[verify] p06 OK"
     ;;
+  p07)
+    echo "[verify] phase=p07"
+    echo "[verify] git status --short"
+    git status --short
+    echo "[verify] ruff check ."
+    "$RUFF_BIN" check .
+    echo "[verify] pytest tests/test_response.py tests/test_state.py tests/test_cli_toggle.py tests/test_capture.py"
+    "$PYTHON_BIN" -m pytest tests/test_response.py tests/test_state.py tests/test_cli_toggle.py tests/test_capture.py
+    echo "[verify] plugin manifest json"
+    "$PYTHON_BIN" -m json.tool dms-widget/plugin.json >/dev/null
+    echo "[verify] widget contract: direct pill action, no popout, FileView state source, supported Process signals"
+    grep -q 'pillClickAction: () => root.handlePillClick()' dms-widget/VisualAgentWidget.qml
+    grep -q 'FileView {' dms-widget/VisualAgentWidget.qml
+    grep -q 'onStarted:' dms-widget/VisualAgentWidget.qml
+    grep -q 'onRunningChanged:' dms-widget/VisualAgentWidget.qml
+    grep -q 'onExited:' dms-widget/VisualAgentWidget.qml
+    ! grep -q 'popoutContent' dms-widget/VisualAgentWidget.qml
+    ! grep -q 'MouseArea {' dms-widget/VisualAgentWidget.qml
+    ! grep -q 'onErrorOccurred' dms-widget/VisualAgentWidget.qml
+    echo "[verify] qmllint (best-effort; DMS QML imports may be unresolved outside shell runtime)"
+    set +e
+    /usr/bin/qmllint dms-widget/VisualAgentWidget.qml >/tmp/opencode/p07-qmllint.out 2>&1
+    QMLLINT_EXIT=$?
+    set -e
+    if [[ $QMLLINT_EXIT -eq 0 ]]; then
+      echo "qmllint_ok"
+    else
+      echo "qmllint_exit:$QMLLINT_EXIT (expected when DMS imports are unavailable outside runtime)"
+      sed -n '1,20p' /tmp/opencode/p07-qmllint.out || true
+    fi
+    echo "[verify] toggle/reset cli smoke (isolated runtime dir)"
+    TMP_RUNTIME="$(mktemp -d "${TMPDIR:-/tmp/opencode}/dms-visual-agent-runtime-XXXXXX")"
+    TMP_SCRIPT="$(mktemp "${TMPDIR:-/tmp/opencode}/dms-visual-agent-p07-XXXXXX.py")"
+    trap 'rm -rf "$TMP_RUNTIME" "$TMP_SCRIPT"' EXIT
+    cat > "$TMP_SCRIPT" <<'PY2'
+import json, os, subprocess, sys
+from pathlib import Path
+runtime = sys.argv[1]
+env=os.environ.copy(); env['XDG_RUNTIME_DIR']=runtime; env['PYTHONPATH']='src'
+py=sys.executable
+def run(*args):
+    p=subprocess.run([py,'-m','dms_visual_agent.cli',*args], env=env, capture_output=True, text=True, check=True)
+    return json.loads(p.stdout.strip())
+s=run('status'); assert s['state']=='idle'
+s=run('reset'); assert s['state']=='idle'
+p=Path(runtime)/'dms-visual-agent'/'state.json'
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(json.dumps({"state":"response","text":"A","alert":False,"updated_at":"2026-12-16T00:00:00Z","error":None}))
+s=run('status'); assert s['state']=='response' and s['text']=='A'
+s=run('toggle'); assert s['state']=='idle'
+p.write_text(json.dumps({"state":"response","text":"","alert":True,"updated_at":"2026-12-16T00:00:00Z","error":None}))
+s=run('status'); assert s['state']=='response' and s['alert'] is True
+s=run('toggle'); assert s['state']=='idle'
+p.write_text(json.dumps({"state":"error","text":"","alert":False,"updated_at":"2026-12-16T00:00:00Z","error":"prueba"}))
+s=run('status'); assert s['state']=='error' and s['error']=='prueba'
+s=run('toggle'); assert s['state']=='idle'
+p.write_text(json.dumps({"state":"processing","text":"","alert":False,"updated_at":"2026-12-16T00:00:00Z","error":None}))
+s=run('toggle'); assert s['ignored'] is True and s['state']=='processing'
+print('cli_toggle_reset_ok')
+PY2
+    "$PYTHON_BIN" "$TMP_SCRIPT" "$TMP_RUNTIME" 
+    echo "[verify] p07 OK"
+    ;;
   *)
-    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05, p06)" >&2
+    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05, p06, p07)" >&2
     exit 2
     ;;
 esac

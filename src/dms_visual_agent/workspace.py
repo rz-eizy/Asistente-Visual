@@ -65,7 +65,7 @@ def build_move_command(
 
 
 def build_bind_snippet(keys: str = "SUPER + CTRL + 0", name: str | None = None) -> str:
-    """Return the Lua keybind snippet for DMS ``binds-user.lua``."""
+    """Return the Lua keybind snippet for ``~/.config/hypr/dms/asistente.lua``."""
     if not keys.strip():
         raise WorkspaceError("keybind must not be empty")
     return (
@@ -80,7 +80,7 @@ def build_window_rule_snippet(
     *,
     silent: bool = True,
 ) -> str:
-    """Return the Lua window-rule snippet for ``hyprland.lua``."""
+    """Return the Lua window-rule snippet for ``~/.config/hypr/dms/asistente.lua``."""
     if not class_pattern.strip():
         raise WorkspaceError("class pattern must not be empty")
     suffix = " silent" if silent else ""
