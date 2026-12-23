@@ -305,9 +305,9 @@ printf '0,0 10x10\n'
 SH
     chmod +x "$TMP_BIN/slurp"
     set +e
-    TOGGLE_OUT="$(env PATH="$TMP_BIN" XDG_RUNTIME_DIR="$TMP_RUNTIME" \
+    env PATH="$TMP_BIN" XDG_RUNTIME_DIR="$TMP_RUNTIME" \
       XDG_CONFIG_HOME="$TMP_CONFIG" PYTHONPATH=src \
-      "$PYTHON_BIN" -m dms_visual_agent.cli toggle 2>"$TMP_BIN/toggle.err")"
+      "$PYTHON_BIN" -m dms_visual_agent.cli toggle >/dev/null 2>"$TMP_BIN/toggle.err"
     TOGGLE_RC=$?
     set -e
     [[ $TOGGLE_RC -eq 1 ]]
@@ -320,8 +320,8 @@ assert state["state"] == "error", state
 assert "grim" in state["error"], state
 print("missing_grim_error_state_ok")
 PY3
-    RESET_OUT="$(env XDG_RUNTIME_DIR="$TMP_RUNTIME" XDG_CONFIG_HOME="$TMP_CONFIG" \
-      PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli reset)"
+    env XDG_RUNTIME_DIR="$TMP_RUNTIME" XDG_CONFIG_HOME="$TMP_CONFIG" \
+      PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli reset >/dev/null
     "$PYTHON_BIN" - "$TMP_RUNTIME/dms-visual-agent/state.json" <<'PY3'
 import json, sys
 from pathlib import Path
