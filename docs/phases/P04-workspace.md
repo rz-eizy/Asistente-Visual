@@ -135,6 +135,11 @@ $ .venv/bin/pytest tests
 - No se encontró conflicto de la bind `SUPER + CTRL + 0` en `hyprctl binds -j`.
 - Sin observaciones bloqueantes.
 
+## Actualización posterior (2026-12-23)
+- Durante la validación real de P07 se confirmó que DMS puede regenerar `binds-user.lua` y `windowrules.lua` al actualizarse. La ubicación estable verificada por el usuario es un archivo propio `~/.config/hypr/dms/asistente.lua`, cargado con `require("dms.asistente")` desde `~/.config/hypr/hyprland.lua`.
+- Los snippets separados `examples/binds-user.example.lua` y `examples/hyprland-windowrule.example.lua` se unificaron en `examples/asistente.example.lua`; `scripts/install-workspace-snippets.sh --dry-run` ahora prepara `asistente.lua` y `scripts/verify.sh p04` valida ese archivo.
+- Contenido validado por el usuario en Hyprland: bind `SUPER + CTRL + 0` con `hl.dsp.workspace.toggle_special("gemini")` y `hl.window_rule` para `^dms-visual-agent-gemini$` en `special:gemini silent`.
+
 ## Riesgos y siguiente paso
 - Riesgo: la regla depende de una clase dedicada que aún debe confirmarse en P05 al lanzar Brave; si el flag no existe, actualizar el matcher.
 - Riesgo: no se simuló la pulsación real de teclas; el toggle se validó a nivel dispatcher. Si el usuario quiere, puede pulsar `SUPER + CTRL + 0` manualmente tras instalar el snippet.

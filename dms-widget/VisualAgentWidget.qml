@@ -2,9 +2,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Common
-import qs.Services
-import qs.Widgets
-import qs.DCommon.Widgets
 import qs.Modules.Plugins
 
 PluginComponent {
@@ -16,8 +13,29 @@ PluginComponent {
     property bool stateAlert: false
     property string stateError: ""
     property bool busyAction: false
+    property bool actionStarted: false
+    property string actionError: ""
+    property string lastRawState: ""
+
+    readonly property var validStates: ["idle", "active", "processing", "response", "error"]
+    readonly property string statePath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp")
+                                           + "/dms-visual-agent/state.json"
+
+    pillIcon: iconForState()
+    pillText: labelForState()
+    pillIconColor: colorForState()
+    pillTextColor: colorForState()
+    pillSpinning: stateValue === "processing"
+    pillActive: stateValue !== "idle"
+    pillClickAction: () => root.handlePillClick()
+
+    function hasActionError() {
+        return actionError !== "";
+    }
 
     function iconForState() {
+        if (hasActionError())
+            return "error";
         if (stateValue === "active")
             return "visibility";
         if (stateValue === "processing")
@@ -30,6 +48,8 @@ PluginComponent {
     }
 
     function colorForState() {
+        if (hasActionError())
+            return Theme.error;
         if (stateValue === "active")
             return Theme.primary;
         if (stateValue === "processing")
@@ -42,6 +62,8 @@ PluginComponent {
     }
 
     function labelForState() {
+        if (hasActionError())
+            return "ERR";
         if (stateValue === "response")
             return stateAlert ? "!" : (stateText || "OK");
         if (stateValue === "error")
@@ -54,51 +76,102 @@ PluginComponent {
     }
 
     function applyState(obj) {
-        if (!obj || !obj.state)
-            return;
+        if (!obj || typeof obj !== "object")
+            return false;
+        if (typeof obj.state !== "string" || validStates.indexOf(obj.state) === -1)
+            return false;
         stateValue = obj.state;
-        stateText = obj.text || "";
-        stateAlert = !!obj.alert;
-        stateError = obj.error || "";
+        stateText = typeof obj.text === "string" ? obj.text : "";
+        stateAlert = obj.alert === true;
+        stateError = typeof obj.error === "string" ? obj.error : "";
+        return true;
+    }
+
+    function applyStateText(raw) {
+        if (!raw || !raw.trim())
+            return;
+        if (raw === lastRawState)
+            return;
+        lastRawState = raw;
+        try {
+            const obj = JSON.parse(raw);
+            if (!applyState(obj))
+                console.warn("dmsVisualAgent: ignoring state with invalid schema");
+        } catch (e) {
+            console.warn("dmsVisualAgent: ignoring malformed state JSON");
+        }
+    }
+
+    function applyMissingState() {
+        lastRawState = "";
+        stateValue = "idle";
+        stateText = "";
+        stateAlert = false;
+        stateError = "";
+    }
+
+    function handlePillClick() {
+        if (busyAction)
+            return;
+        if (hasActionError() || stateValue === "response" || stateValue === "error"
+                || stateValue === "active")
+            runAgent(["reset"]);
+        else if (stateValue === "idle")
+            runAgent(["toggle"]);
     }
 
     function runAgent(args) {
         if (busyAction)
             return;
         busyAction = true;
+        actionStarted = false;
+        actionError = "";
         actionProc.command = [agentCommand].concat(args);
         actionProc.running = true;
+        actionStartTimer.restart();
     }
 
-    function refreshStatus() {
-        if (statusProc.running)
+    function finishAction(exitCode, exitStatus, failureMessage) {
+        actionStartTimer.stop();
+        actionSettleTimer.stop();
+        if (!busyAction)
             return;
-        statusProc.running = true;
+        busyAction = false;
+        actionStarted = false;
+        const failed = failureMessage !== "" || exitCode !== 0 || exitStatus !== 0;
+        if (failed) {
+            if (failureMessage !== "")
+                actionError = failureMessage;
+            else if (actionError === "")
+                actionError = agentCommand + " exited with code " + exitCode;
+            console.warn("dmsVisualAgent: " + actionError);
+        } else {
+            actionError = "";
+        }
+        stateFile.reload();
     }
 
+    FileView {
+        id: stateFile
+        path: root.statePath
+        watchChanges: true
+        printErrors: false
+
+        onLoaded: root.applyStateText(text())
+        onFileChanged: reload()
+        onLoadFailed: error => {
+            if (error === FileViewError.FileNotFound)
+                root.applyMissingState();
+        }
+    }
+
+    // FileView watch may not follow atomic temp-file renames; this cheap reload
+    // is file I/O only (no subprocesses) and reconciles states written by CLI.
     Timer {
-        interval: root.stateValue === "idle" ? 2000 : 400
+        interval: 500
         running: true
         repeat: true
-        onTriggered: root.refreshStatus()
-    }
-
-    Process {
-        id: statusProc
-        command: [root.agentCommand, "status"]
-        stdout: SplitParser {
-            onRead: line => {
-                const text = (line || "").trim();
-                if (!text)
-                    return;
-                try {
-                    root.applyState(JSON.parse(text));
-                } catch (e) {
-                    // ignore malformed line; next poll will retry
-                }
-            }
-        }
-        onExited: () => {}
+        onTriggered: stateFile.reload()
     }
 
     Process {
@@ -113,120 +186,57 @@ PluginComponent {
                     if (obj && obj.state)
                         root.applyState(obj);
                 } catch (e) {
-                    // command may print plain text; status poll will reconcile
+                    // Non-JSON output: state file reload will reconcile.
                 }
             }
         }
-        onExited: () => {
-            root.busyAction = false;
-            root.refreshStatus();
+        stderr: SplitParser {
+            onRead: line => {
+                const text = (line || "").trim();
+                if (text)
+                    root.actionError = text;
+            }
         }
-    }
-
-    Component.onCompleted: refreshStatus()
-
-    horizontalBarPill: Component {
-        Row {
-            spacing: Theme.spacingXS
-            anchors.verticalCenter: parent.verticalCenter
-
-            DIcon {
-                name: root.iconForState()
-                size: Theme.barIconSize(root.barThickness, undefined, root.barConfig?.maximizeWidgetIcons, root.barConfig?.iconScale)
-                color: root.colorForState()
-                anchors.verticalCenter: parent.verticalCenter
+        onStarted: {
+            root.actionStarted = true;
+            actionStartTimer.stop();
+        }
+        onRunningChanged: {
+            if (!actionProc.running && root.busyAction) {
+                if (!root.actionStarted)
+                    root.finishAction(-1, 1, "could not start " + root.agentCommand);
+                else
+                    actionSettleTimer.restart();
             }
-
-            StyledText {
-                visible: root.labelForState() !== ""
-                text: root.labelForState()
-                font.pixelSize: Theme.barTextSize(root.barThickness, root.barConfig?.fontScale, root.barConfig?.maximizeWidgetText)
-                color: Theme.widgetTextColor
-                anchors.verticalCenter: parent.verticalCenter
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    if (root.stateValue === "response" || root.stateValue === "error")
-                        root.runAgent(["reset"]);
-                    else if (root.stateValue === "idle")
-                        root.runAgent(["toggle"]);
-                }
-            }
+        }
+        onExited: (exitCode, exitStatus) => {
+            root.finishAction(exitCode, exitStatus, "");
         }
     }
 
-    verticalBarPill: Component {
-        Column {
-            spacing: Theme.hairline(root.dpr)
-            anchors.horizontalCenter: parent.horizontalCenter
-
-            DIcon {
-                name: root.iconForState()
-                size: Theme.barIconSize(root.barThickness, undefined, root.barConfig?.maximizeWidgetIcons, root.barConfig?.iconScale)
-                color: root.colorForState()
-                anchors.horizontalCenter: parent.horizontalCenter
-            }
-
-            StyledText {
-                visible: root.labelForState() !== ""
-                text: root.labelForState()
-                font.pixelSize: Theme.barTextSize(root.barThickness, root.barConfig?.fontScale, root.barConfig?.maximizeWidgetText)
-                color: Theme.widgetTextColor
-                anchors.horizontalCenter: parent.horizontalCenter
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    if (root.stateValue === "response" || root.stateValue === "error")
-                        root.runAgent(["reset"]);
-                    else if (root.stateValue === "idle")
-                        root.runAgent(["toggle"]);
-                }
-            }
+    // Supported Process signals in this Quickshell version are started, exited and
+    // runningChanged (there is no errorOccurred QML signal). These timers ensure
+    // busyAction is released and failures are surfaced if a command cannot start
+    // or an exit notification is missed.
+    Timer {
+        id: actionStartTimer
+        interval: 1500
+        repeat: false
+        onTriggered: {
+            if (root.busyAction && !root.actionStarted && !actionProc.running)
+                root.finishAction(-1, 1, "could not start " + root.agentCommand);
         }
     }
 
-    popoutContent: Component {
-        PopoutComponent {
-            headerText: "DMS Visual Agent"
-            detailsText: root.stateValue
-            showCloseButton: true
-
-            Column {
-                width: parent.width
-                spacing: Theme.spacingM
-
-                StyledText {
-                    width: parent.width
-                    wrapMode: Text.WordWrap
-                    color: Theme.surfaceText
-                    text: root.stateValue === "response"
-                          ? (root.stateAlert ? "Respuesta larga: ver notificación" : ("Respuesta: " + (root.stateText || "")))
-                          : root.stateValue === "error"
-                            ? ("Error: " + (root.stateError || "desconocido"))
-                            : root.stateValue === "processing"
-                              ? "Procesando imagen/prompt..."
-                              : root.stateValue === "active"
-                                ? "Captura activa. Selecciona la región o cancela."
-                                : "Listo. Clic para capturar."
-                }
-
-                DButton {
-                    text: root.stateValue === "response" || root.stateValue === "error" ? "Reset" : "Capturar"
-                    enabled: !root.busyAction && (root.stateValue === "idle" || root.stateValue === "response" || root.stateValue === "error")
-                    onClicked: {
-                        if (root.stateValue === "response" || root.stateValue === "error")
-                            root.runAgent(["reset"]);
-                        else
-                            root.runAgent(["toggle"]);
-                    }
-                }
-            }
+    Timer {
+        id: actionSettleTimer
+        interval: 150
+        repeat: false
+        onTriggered: {
+            if (root.busyAction)
+                root.finishAction(-1, 1, root.agentCommand + " did not report exit status");
         }
     }
+
+    Component.onCompleted: stateFile.reload()
 }

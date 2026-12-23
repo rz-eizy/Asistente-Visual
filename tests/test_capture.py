@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -58,6 +59,7 @@ def test_run_capture_region_success(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     save_state_atomic(default_state(), state_path)
 
     calls: list[list[str]] = []
+    captured_stdin: list[tuple[list[str], object, object]] = []
 
     def fake_run(
         argv,
@@ -69,6 +71,7 @@ def test_run_capture_region_success(monkeypatch: pytest.MonkeyPatch, tmp_path: P
         stderr=None,
     ):
         calls.append(argv)
+        captured_stdin.append((argv, input, stdin))
         if argv[0] == "slurp":
             return FakeCompleted(returncode=0, stdout="10,20 30x40\n")
         if argv[0] == "grim":
@@ -94,6 +97,10 @@ def test_run_capture_region_success(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert calls[0] == ["slurp"]
     assert calls[1][:3] == ["grim", "-g", "10,20 30x40"]
     assert calls[2] == ["wl-copy", "--type", "image/png"]
+    for argv, input_bytes, stdin in captured_stdin[:2]:
+        assert argv[0] in {"slurp", "grim"}
+        assert input_bytes is None
+        assert stdin == subprocess.DEVNULL
     st = load_state(state_path)
     assert st["state"] == "active"
 
@@ -107,7 +114,15 @@ def test_run_capture_region_cancel_returns_idle(
     state_path = tmp_path / "state.json"
     save_state_atomic(default_state(), state_path)
 
-    def fake_run(argv, input=None, capture_output=True, check=False):
+    def fake_run(
+        argv,
+        input=None,
+        capture_output=True,
+        check=False,
+        stdin=None,
+        stdout=None,
+        stderr=None,
+    ):
         if argv[0] == "slurp":
             return FakeCompleted(returncode=1, stderr="cancelled")
         raise AssertionError("grim/wl-copy should not run when slurp is cancelled")
@@ -132,7 +147,15 @@ def test_run_capture_grim_failure_sets_error(
     state_path = tmp_path / "state.json"
     save_state_atomic(default_state(), state_path)
 
-    def fake_run(argv, input=None, capture_output=True, check=False):
+    def fake_run(
+        argv,
+        input=None,
+        capture_output=True,
+        check=False,
+        stdin=None,
+        stdout=None,
+        stderr=None,
+    ):
         if argv[0] == "grim":
             return FakeCompleted(returncode=1, stderr="grim failed")
         raise AssertionError("unexpected command")

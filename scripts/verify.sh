@@ -112,8 +112,8 @@ PY
     PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli workspace --dry-run \
       --config examples/config.example.json
     echo "[verify] snippets use confirmed Lua APIs"
-    grep -q 'hl.dsp.workspace.toggle_special("gemini")' examples/binds-user.example.lua
-    grep -q 'workspace = "special:gemini silent"' examples/hyprland-windowrule.example.lua
+    grep -q 'hl.dsp.workspace.toggle_special("gemini")' examples/asistente.example.lua
+    grep -q 'workspace = "special:gemini silent"' examples/asistente.example.lua
     echo "[verify] installer dry-run"
     bash scripts/install-workspace-snippets.sh --dry-run
     echo "[verify] p04 OK"
@@ -220,10 +220,19 @@ PY
     git status --short
     echo "[verify] ruff check ."
     "$RUFF_BIN" check .
-    echo "[verify] pytest tests/test_response.py tests/test_state.py tests/test_cli_toggle.py"
-    "$PYTHON_BIN" -m pytest tests/test_response.py tests/test_state.py tests/test_cli_toggle.py
+    echo "[verify] pytest tests/test_response.py tests/test_state.py tests/test_cli_toggle.py tests/test_capture.py"
+    "$PYTHON_BIN" -m pytest tests/test_response.py tests/test_state.py tests/test_cli_toggle.py tests/test_capture.py
     echo "[verify] plugin manifest json"
     "$PYTHON_BIN" -m json.tool dms-widget/plugin.json >/dev/null
+    echo "[verify] widget contract: direct pill action, no popout, FileView state source, supported Process signals"
+    grep -q 'pillClickAction: () => root.handlePillClick()' dms-widget/VisualAgentWidget.qml
+    grep -q 'FileView {' dms-widget/VisualAgentWidget.qml
+    grep -q 'onStarted:' dms-widget/VisualAgentWidget.qml
+    grep -q 'onRunningChanged:' dms-widget/VisualAgentWidget.qml
+    grep -q 'onExited:' dms-widget/VisualAgentWidget.qml
+    ! grep -q 'popoutContent' dms-widget/VisualAgentWidget.qml
+    ! grep -q 'MouseArea {' dms-widget/VisualAgentWidget.qml
+    ! grep -q 'onErrorOccurred' dms-widget/VisualAgentWidget.qml
     echo "[verify] qmllint (best-effort; DMS QML imports may be unresolved outside shell runtime)"
     set +e
     /usr/bin/qmllint dms-widget/VisualAgentWidget.qml >/tmp/opencode/p07-qmllint.out 2>&1
@@ -253,6 +262,13 @@ s=run('reset'); assert s['state']=='idle'
 p=Path(runtime)/'dms-visual-agent'/'state.json'
 p.parent.mkdir(parents=True, exist_ok=True)
 p.write_text(json.dumps({"state":"response","text":"A","alert":False,"updated_at":"2026-12-16T00:00:00Z","error":None}))
+s=run('status'); assert s['state']=='response' and s['text']=='A'
+s=run('toggle'); assert s['state']=='idle'
+p.write_text(json.dumps({"state":"response","text":"","alert":True,"updated_at":"2026-12-16T00:00:00Z","error":None}))
+s=run('status'); assert s['state']=='response' and s['alert'] is True
+s=run('toggle'); assert s['state']=='idle'
+p.write_text(json.dumps({"state":"error","text":"","alert":False,"updated_at":"2026-12-16T00:00:00Z","error":"prueba"}))
+s=run('status'); assert s['state']=='error' and s['error']=='prueba'
 s=run('toggle'); assert s['state']=='idle'
 p.write_text(json.dumps({"state":"processing","text":"","alert":False,"updated_at":"2026-12-16T00:00:00Z","error":None}))
 s=run('toggle'); assert s['ignored'] is True and s['state']=='processing'

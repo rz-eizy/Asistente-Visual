@@ -63,7 +63,7 @@ def _load_config_or_default(config_path: str | None) -> dict:
 
 def _cmd_capture(*, dry_run: bool, config_path: str | None) -> int:
     config = _load_config_or_default(config_path)
-    result = run_capture(config, dry_run=dry_run)
+    result = run_capture(config, dry_run=dry_run, state_path=default_state_path())
     if not dry_run:
         if result.get("cancelled"):
             print("capture cancelled (state returned to idle)")
@@ -204,7 +204,7 @@ def _cmd_toggle(*, config_path: str | None = None) -> int:
     if state == "idle":
         # Start capture flow; capture handles state transitions and cancellation.
         config = _load_config_or_default(config_path)
-        result = run_capture(config, dry_run=False)
+        result = run_capture(config, dry_run=False, state_path=default_state_path())
         if result.get("cancelled"):
             print(json.dumps({"ok": False, "cancelled": True, "state": "idle"}, ensure_ascii=False))
             return 0

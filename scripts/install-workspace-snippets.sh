@@ -11,8 +11,10 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/install-workspace-snippets.sh [--dry-run|--write] [--dest <path>]
 
-Stage reviewed Hyprland snippets outside the repository. This script never
-edits DMS-managed files (binds.lua, windowrules.lua, colors.lua).
+Stage the reviewed Hyprland snippet outside the repository. This script never
+edits DMS-managed files (binds.lua, binds-user.lua, windowrules.lua, colors.lua).
+After staging, copy it to $XDG_CONFIG_HOME/hypr/dms/asistente.lua and add
+require("dms.asistente") to $XDG_CONFIG_HOME/hypr/hyprland.lua.
 
 Options:
   --dry-run       Show actions without writing (default)
@@ -77,6 +79,6 @@ stage_file() {
 }
 
 echo "[install] dry_run=$DRY_RUN dest=$DEST"
-stage_file "$ROOT_DIR/examples/binds-user.example.lua" "${DEST}/binds-user.lua"
-stage_file "$ROOT_DIR/examples/hyprland-windowrule.example.lua" "${DEST}/hyprland-windowrule.lua"
-echo "[install] review the staged snippets before adding them to your Hyprland config"
+stage_file "$ROOT_DIR/examples/asistente.example.lua" "${DEST}/asistente.lua"
+echo "[install] review the staged snippet, copy it to \$XDG_CONFIG_HOME/hypr/dms/asistente.lua"
+echo "[install] and add require(\"dms.asistente\") to \$XDG_CONFIG_HOME/hypr/hyprland.lua"
