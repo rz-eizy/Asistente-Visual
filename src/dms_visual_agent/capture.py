@@ -77,10 +77,18 @@ def _run(argv: list[str], *, input_bytes: bytes | None = None) -> CommandResult:
     # TTY. When launched from DMS/Quickshell, inherited stdin is an open pipe
     # and slurp blocks waiting for input instead of opening the selector.
     # DEVNULL gives it immediate EOF so interactive selection starts normally.
-    if input_bytes is None:
-        proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, check=False)
-    else:
-        proc = subprocess.run(argv, input=input_bytes, capture_output=True, check=False)
+    command = argv[0] if argv else "command"
+    try:
+        if input_bytes is None:
+            proc = subprocess.run(
+                argv, stdin=subprocess.DEVNULL, capture_output=True, check=False
+            )
+        else:
+            proc = subprocess.run(argv, input=input_bytes, capture_output=True, check=False)
+    except FileNotFoundError as exc:
+        raise CaptureError(f"required command not found: {command}") from exc
+    except OSError as exc:
+        raise CaptureError(f"could not execute {command}: {exc.strerror or exc}") from exc
     stdout = proc.stdout.decode("utf-8", errors="replace") if proc.stdout else ""
     stderr = proc.stderr.decode("utf-8", errors="replace") if proc.stderr else ""
     return CommandResult(argv=argv, returncode=proc.returncode, stdout=stdout, stderr=stderr)
@@ -94,14 +102,23 @@ def _print_dry_run(commands: dict[str, list[str]]) -> None:
 
 def _copy_png_to_clipboard(path: Path) -> None:
     # Use file stdin + DEVNULL stdio to avoid hanging when wl-copy forks.
-    with path.open("rb") as fh:
-        proc = subprocess.run(
-            ["wl-copy", "--type", "image/png"],
-            stdin=fh,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+    try:
+        fh = path.open("rb")
+    except OSError as exc:
+        raise CaptureError(f"capture file could not be opened: {exc}") from exc
+    with fh:
+        try:
+            proc = subprocess.run(
+                ["wl-copy", "--type", "image/png"],
+                stdin=fh,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise CaptureError("required command not found: wl-copy") from exc
+        except OSError as exc:
+            raise CaptureError(f"could not execute wl-copy: {exc.strerror or exc}") from exc
     if proc.returncode != 0:
         raise CaptureError(
             f"failed to copy image to clipboard: wl-copy exited with code {proc.returncode}"
@@ -168,7 +185,12 @@ def run_capture(
     if mode == "region":
         slurp_cmd = ["slurp"]
         commands["slurp"] = slurp_cmd
-        slurp_res = _run(slurp_cmd)
+        try:
+            slurp_res = _run(slurp_cmd)
+        except CaptureError as exc:
+            err_state = transition_state(current, "error", error=str(exc))
+            _save_state_if_path(err_state, st_path)
+            raise
         geometry = slurp_res.stdout.strip()
         if slurp_res.returncode != 0:
             # Common case: user cancels selection (Esc / Ctrl+C in slurp) => non-zero exit.
@@ -203,7 +225,12 @@ def run_capture(
         else ["grim", "-t", "png", str(out_path)]
     )
     commands["grim"] = grim_cmd
-    grim_res = _run(grim_cmd)
+    try:
+        grim_res = _run(grim_cmd)
+    except CaptureError as exc:
+        err_state = transition_state(current, "error", error=str(exc))
+        _save_state_if_path(err_state, st_path)
+        raise
     if grim_res.returncode != 0:
         stderr = grim_res.stderr.strip() or grim_res.stdout.strip()
         msg = stderr or f"grim exited with code {grim_res.returncode}"
@@ -226,7 +253,7 @@ def run_capture(
         _save_state_if_path(err_state, st_path)
         raise
 
-    # Capture succeeded; keep state active (next phase will move to processing on send).
+    # Capture succeeded; keep state active so pipeline can move it to processing.
     _save_state_if_path(current, st_path)
     return {
         "ok": True,

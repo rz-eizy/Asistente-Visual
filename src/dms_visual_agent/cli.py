@@ -4,20 +4,29 @@ from __future__ import annotations
 
 import argparse
 import copy
+import errno
+import fcntl
 import json
+import logging
+import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from .backends import BackendError, create_backend
 from .capture import CaptureError, run_capture
-from .config import ConfigError, default_config_path, load_config
+from .config import ConfigError, default_config, default_config_path, load_config
+from .doctor import build_doctor_report
 from .notify import NotificationError, send_notification
+from .pipeline import process_capture
 from .response import ResponseError, build_response_payload
 from .state import (
     StateError,
     TransitionError,
     default_state,
     default_state_path,
+    get_xdg_runtime_dir,
     load_state,
     save_state_atomic,
     transition_state,
@@ -31,6 +40,38 @@ from .workspace import (
     verify_layout,
 )
 
+logger = logging.getLogger(__name__)
+
+
+def default_lock_path() -> Path:
+    """Return the single-instance lock path in XDG runtime dir."""
+    return get_xdg_runtime_dir() / "dms-visual-agent" / "toggle.lock"
+
+
+@contextmanager
+def _acquire_toggle_lock(lock_path: Path | None = None) -> Iterator[bool]:
+    path = lock_path if lock_path is not None else default_lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    acquired = False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquired = True
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN):
+                acquired = False
+            else:
+                raise
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(fd)
+
 
 def _cmd_status() -> int:
     try:
@@ -42,23 +83,19 @@ def _cmd_status() -> int:
     return 0
 
 
-def _cmd_doctor() -> int:
-    # Placeholder for later phases: real dependency/config checks.
-    print("dms-visual-agent doctor: bootstrap placeholder (full checks in later phases)")
-    return 0
+def _cmd_doctor(*, config_path: str | None = None) -> int:
+    report = build_doctor_report(config_path=config_path)
+    print(json.dumps(report, ensure_ascii=False))
+    return 0 if report["ok"] else 1
 
 
 def _load_config_or_default(config_path: str | None) -> dict:
-    try:
-        return load_config(config_path) if config_path else load_config(default_config_path())
-    except ConfigError:
-        # Fallback to defaults for local use when no config file exists yet.
-        # Explicit config path errors should still surface.
-        if config_path:
-            raise
-        from .config import default_config
-
+    if config_path:
+        return load_config(config_path)
+    path = default_config_path()
+    if not path.exists():
         return default_config()
+    return load_config(path)
 
 
 def _cmd_capture(*, dry_run: bool, config_path: str | None) -> int:
@@ -181,7 +218,15 @@ def _cleanup_capture_file(config_path: str | None) -> None:
 
 
 def _cmd_reset(*, config_path: str | None = None) -> int:
-    current = load_state()
+    try:
+        current = load_state()
+    except StateError:
+        # Recover from a malformed state file by replacing it with a clean idle state.
+        current = default_state()
+        save_state_atomic(current)
+        _cleanup_capture_file(config_path)
+        print(json.dumps(current, ensure_ascii=False))
+        return 0
     if current["state"] == "idle":
         print(json.dumps(current, ensure_ascii=False))
         return 0
@@ -197,31 +242,65 @@ def _cmd_reset(*, config_path: str | None = None) -> int:
 
 
 def _cmd_toggle(*, config_path: str | None = None) -> int:
-    current = load_state()
-    state = current["state"]
-    if state in {"response", "error"}:
-        return _cmd_reset(config_path=config_path)
-    if state == "idle":
-        # Start capture flow; capture handles state transitions and cancellation.
-        config = _load_config_or_default(config_path)
-        result = run_capture(config, dry_run=False, state_path=default_state_path())
-        if result.get("cancelled"):
-            print(json.dumps({"ok": False, "cancelled": True, "state": "idle"}, ensure_ascii=False))
-            return 0
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "state": "active",
-                    "output_path": result.get("output_path"),
-                },
-                ensure_ascii=False,
+    with _acquire_toggle_lock() as acquired:
+        if not acquired:
+            try:
+                state = load_state()["state"]
+            except StateError:
+                state = "unknown"
+            logger.info("toggle ignored: another instance is active (state=%s)", state)
+            print(
+                json.dumps(
+                    {"ignored": True, "reason": "locked", "state": state},
+                    ensure_ascii=False,
+                )
             )
-        )
+            return 0
+
+        current = load_state()
+        state = current["state"]
+        if state in {"response", "error"}:
+            return _cmd_reset(config_path=config_path)
+        if state == "idle":
+            # Start full cycle: capture -> processing -> backend -> response/error.
+            config = _load_config_or_default(config_path)
+            state_path = default_state_path()
+            try:
+                result = run_capture(config, dry_run=False, state_path=state_path)
+            except CaptureError as exc:
+                print(f"dms-visual-agent: {exc}", file=sys.stderr)
+                return 1
+            if result.get("cancelled"):
+                print(
+                    json.dumps(
+                        {"ok": False, "cancelled": True, "state": "idle"},
+                        ensure_ascii=False,
+                    )
+                )
+                return 0
+            try:
+                outcome = process_capture(
+                    config,
+                    result["output_path"],
+                    state_path=state_path,
+                )
+            except (
+                BackendError,
+                ResponseError,
+                StateError,
+                TransitionError,
+                ConfigError,
+                OSError,
+            ) as exc:
+                print(f"dms-visual-agent: {exc}", file=sys.stderr)
+                return 1
+            outcome = {"ok": True, **outcome, "output_path": result.get("output_path")}
+            print(json.dumps(outcome, ensure_ascii=False))
+            return 0
+        # active/processing: ignore to avoid duplicate work.
+        logger.info("toggle ignored while state=%s", state)
+        print(json.dumps({"ignored": True, "state": state}, ensure_ascii=False))
         return 0
-    # active/processing: ignore to avoid duplicate work.
-    print(json.dumps({"ignored": True, "state": state}, ensure_ascii=False))
-    return 0
 
 
 def _cmd_workspace(
@@ -260,8 +339,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dms-visual-agent", description="DMS visual agent")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("toggle", help="Start cycle or reset depending on current state")
-    sub.add_parser("reset", help="Reset state to idle")
+    toggle = sub.add_parser("toggle", help="Start cycle or reset depending on current state")
+    toggle.add_argument(
+        "--config",
+        help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
+    )
+    reset = sub.add_parser("reset", help="Reset state to idle")
+    reset.add_argument(
+        "--config",
+        help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
+    )
     capture = sub.add_parser("capture", help="Capture screen region/fullscreen")
     capture.add_argument("--dry-run", action="store_true", help="Print commands without executing")
     capture.add_argument(
@@ -317,7 +404,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
     )
     sub.add_parser("status", help="Print current status JSON")
-    sub.add_parser("doctor", help="Check dependencies and configuration")
+    doctor = sub.add_parser("doctor", help="Check dependencies and configuration")
+    doctor.add_argument(
+        "--config",
+        help="Path to config JSON (defaults to $XDG_CONFIG_HOME/dms-visual-agent/config.json)",
+    )
     return parser
 
 
@@ -329,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             return _cmd_status()
         if args.command == "doctor":
-            return _cmd_doctor()
+            return _cmd_doctor(config_path=args.config)
         if args.command == "capture":
             return _cmd_capture(dry_run=bool(args.dry_run), config_path=args.config)
         if args.command == "ask":
@@ -359,9 +450,9 @@ def main(argv: list[str] | None = None) -> int:
                 config_path=args.config,
             )
         if args.command == "toggle":
-            return _cmd_toggle(config_path=None)
+            return _cmd_toggle(config_path=args.config)
         if args.command == "reset":
-            return _cmd_reset(config_path=None)
+            return _cmd_reset(config_path=args.config)
         parser.error(f"unknown command: {args.command}")
         return 2
     except (
@@ -373,6 +464,7 @@ def main(argv: list[str] | None = None) -> int:
         StateError,
         TransitionError,
         WorkspaceError,
+        OSError,
     ) as exc:
         print(f"dms-visual-agent: {exc}", file=sys.stderr)
         return 1

@@ -277,8 +277,74 @@ PY2
     "$PYTHON_BIN" "$TMP_SCRIPT" "$TMP_RUNTIME" 
     echo "[verify] p07 OK"
     ;;
+  p08)
+    echo "[verify] phase=p08"
+    echo "[verify] git status --short"
+    git status --short
+    echo "[verify] ruff check ."
+    "$RUFF_BIN" check .
+    echo "[verify] pytest hardening/cycle tests"
+    "$PYTHON_BIN" -m pytest \
+      tests/test_hardening.py \
+      tests/test_cli_toggle.py \
+      tests/test_capture.py \
+      tests/test_backend.py \
+      tests/test_response.py \
+      tests/test_state.py
+    echo "[verify] qmllint widget"
+    /usr/bin/qmllint dms-widget/VisualAgentWidget.qml
+    echo "qmllint_ok"
+    echo "[verify] missing grim CLI failure + reset recovery"
+    TMP_RUNTIME="$(mktemp -d "${TMPDIR:-/tmp/opencode}/dms-visual-agent-p08-runtime-XXXXXX")"
+    TMP_CONFIG="$(mktemp -d "${TMPDIR:-/tmp/opencode}/dms-visual-agent-p08-config-XXXXXX")"
+    TMP_BIN="$(mktemp -d "${TMPDIR:-/tmp/opencode}/dms-visual-agent-p08-bin-XXXXXX")"
+    trap 'rm -rf "$TMP_RUNTIME" "$TMP_CONFIG" "$TMP_BIN"' EXIT
+    cat > "$TMP_BIN/slurp" <<'SH'
+#!/bin/sh
+printf '0,0 10x10\n'
+SH
+    chmod +x "$TMP_BIN/slurp"
+    set +e
+    TOGGLE_OUT="$(env PATH="$TMP_BIN" XDG_RUNTIME_DIR="$TMP_RUNTIME" \
+      XDG_CONFIG_HOME="$TMP_CONFIG" PYTHONPATH=src \
+      "$PYTHON_BIN" -m dms_visual_agent.cli toggle 2>"$TMP_BIN/toggle.err")"
+    TOGGLE_RC=$?
+    set -e
+    [[ $TOGGLE_RC -eq 1 ]]
+    grep -q 'required command not found: grim' "$TMP_BIN/toggle.err"
+    "$PYTHON_BIN" - "$TMP_RUNTIME/dms-visual-agent/state.json" <<'PY3'
+import json, sys
+from pathlib import Path
+state = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert state["state"] == "error", state
+assert "grim" in state["error"], state
+print("missing_grim_error_state_ok")
+PY3
+    RESET_OUT="$(env XDG_RUNTIME_DIR="$TMP_RUNTIME" XDG_CONFIG_HOME="$TMP_CONFIG" \
+      PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli reset)"
+    "$PYTHON_BIN" - "$TMP_RUNTIME/dms-visual-agent/state.json" <<'PY3'
+import json, sys
+from pathlib import Path
+state = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert state["state"] == "idle", state
+print("error_reset_recovery_ok")
+PY3
+    echo "[verify] doctor json smoke"
+    DOCTOR_OUT="$(env GEMINI_API_KEY=verify-dummy XDG_CONFIG_HOME="$TMP_CONFIG" \
+      PYTHONPATH=src "$PYTHON_BIN" -m dms_visual_agent.cli doctor \
+      --config examples/config.example.json)"
+    "$PYTHON_BIN" - "$DOCTOR_OUT" <<'PY3'
+import json, sys
+report = json.loads(sys.argv[1])
+assert report["ok"] is True, report
+assert report["backend"] == "gemini_api", report
+assert report["missing_required"] == [], report
+print("doctor_json_ok")
+PY3
+    echo "[verify] p08 OK"
+    ;;
   *)
-    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05, p06, p07)" >&2
+    echo "verify.sh: unsupported phase '$PHASE' (implemented phases: p00, p01, p02, p03, p04, p05, p06, p07, p08)" >&2
     exit 2
     ;;
 esac

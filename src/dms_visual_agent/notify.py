@@ -53,7 +53,14 @@ def send_notification(
         return result
 
     run = runner or _default_runner
-    completed = run(command)
+    try:
+        completed = run(command)
+    except FileNotFoundError as exc:
+        raise NotificationError("required command not found: notify-send") from exc
+    except OSError as exc:
+        raise NotificationError(
+            f"could not execute notify-send: {exc.strerror or exc}"
+        ) from exc
     result["returncode"] = completed.returncode
     if completed.returncode != 0:
         stderr = (completed.stderr or "").strip()

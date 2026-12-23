@@ -84,6 +84,8 @@ PluginComponent {
         stateText = typeof obj.text === "string" ? obj.text : "";
         stateAlert = obj.alert === true;
         stateError = typeof obj.error === "string" ? obj.error : "";
+        if (stateValue === "error" && stateError !== "")
+            console.warn("dmsVisualAgent: state error: " + stateError);
         return true;
     }
 
