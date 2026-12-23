@@ -208,4 +208,4 @@ pytest
 ## Seguridad y licencia
 
 - Política de seguridad: [SECURITY.md](SECURITY.md)
-- Licencia: consulta [LICENSE](LICENSE)
+- Licencia: MIT (consulta [LICENSE](LICENSE))
