@@ -83,7 +83,10 @@ class GeminiApiBackend:
         if mime_type not in ALLOWED_MIME_TYPES:
             raise BackendError(f"unsupported image type: {path.suffix or path.name}")
 
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise BackendError(f"image file could not be read: {path.name}") from exc
         if not data:
             raise BackendError(f"image file is empty: {path.name}")
         return data, mime_type
@@ -150,5 +153,7 @@ class GeminiApiBackend:
             raise BackendError("gemini api request failed: network error") from exc
         except TimeoutError as exc:
             raise BackendError("gemini api request timed out") from exc
+        except OSError as exc:
+            raise BackendError("gemini api request failed: network error") from exc
 
         return _decode_response(raw)

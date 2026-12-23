@@ -71,10 +71,18 @@ def test_toggle_ignored_during_processing(monkeypatch, tmp_path, capsys):
     assert payload["state"] == "processing"
 
 
-def test_toggle_from_idle_captures_and_writes_active(monkeypatch, tmp_path, capsys):
+class FakeBackend:
+    def send(self, image_path: str, prompt: str) -> str:
+        return "A"
+
+
+def test_toggle_from_idle_captures_and_stores_response(monkeypatch, tmp_path, capsys):
     runtime = _set_runtime(monkeypatch, tmp_path)
     state_path = runtime / "dms-visual-agent" / "state.json"
     out_path = runtime / "dms-visual-agent" / "capture.png"
+    monkeypatch.setattr(
+        "dms_visual_agent.pipeline.create_backend", lambda config: FakeBackend()
+    )
 
     def fake_run(
         argv,
@@ -102,8 +110,12 @@ def test_toggle_from_idle_captures_and_writes_active(monkeypatch, tmp_path, caps
     assert code == 0
     payload = json.loads(capsys.readouterr().out.strip())
     assert payload["ok"] is True
-    assert payload["state"] == "active"
-    assert load_state(state_path)["state"] == "active"
+    assert payload["state"] == "response"
+    assert payload["text"] == "A"
+    saved = load_state(state_path)
+    assert saved["state"] == "response"
+    assert saved["text"] == "A"
+    assert saved["alert"] is False
 
 
 def test_toggle_from_idle_cancel_returns_idle(monkeypatch, tmp_path, capsys):
